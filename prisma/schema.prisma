@@ -1,0 +1,128 @@
+// PagePace data model
+// GoodReads (books, reviews, recommendations) + Strava (activity tracking, pace, social feed)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// A reader.
+model User {
+  id        String   @id @default(cuid())
+  username  String   @unique
+  email     String   @unique
+  name      String?
+  bio       String?
+  avatarUrl String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  shelves   Shelf[]
+  sessions  ReadingSession[]
+  reviews   Review[]
+  // Self-referential follow graph (Strava-style).
+  following Follow[] @relation("follower")
+  followers Follow[] @relation("following")
+}
+
+// A book in the catalog.
+model Book {
+  id          String   @id @default(cuid())
+  title       String
+  author      String
+  isbn        String?  @unique
+  pageCount   Int
+  coverUrl    String?
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  shelves Shelf[]
+  reviews Review[]
+
+  @@index([title])
+  @@index([author])
+}
+
+enum ShelfStatus {
+  WANT_TO_READ
+  READING
+  FINISHED
+  DID_NOT_FINISH
+}
+
+// A user's relationship to a single book — the "shelf" in GoodReads terms.
+// Holds aggregate reading progress; individual ReadingSessions roll up into it.
+model Shelf {
+  id          String      @id @default(cuid())
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId      String
+  book        Book        @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  bookId      String
+  status      ShelfStatus @default(WANT_TO_READ)
+  currentPage Int         @default(0)
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  sessions ReadingSession[]
+
+  // A user can only have one shelf entry per book.
+  @@unique([userId, bookId])
+  @@index([userId, status])
+}
+
+// A single reading session — the Strava "activity" of PagePace.
+// Records the page range covered and how long it took.
+model ReadingSession {
+  id              String   @id @default(cuid())
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId          String
+  shelf           Shelf    @relation(fields: [shelfId], references: [id], onDelete: Cascade)
+  shelfId         String
+  startPage       Int
+  endPage         Int
+  durationSeconds Int
+  note            String?
+  readAt          DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([userId, readAt])
+  @@index([shelfId, readAt])
+}
+
+// A GoodReads-style review. `recommend` powers recommendations from people you follow.
+model Review {
+  id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  book      Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  bookId    String
+  rating    Int // 1..5
+  body      String?
+  recommend Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // One review per user per book.
+  @@unique([userId, bookId])
+  @@index([bookId])
+}
+
+// Strava-style social graph.
+model Follow {
+  id          String   @id @default(cuid())
+  follower    User     @relation("follower", fields: [followerId], references: [id], onDelete: Cascade)
+  followerId  String
+  following   User     @relation("following", fields: [followingId], references: [id], onDelete: Cascade)
+  followingId String
+  createdAt   DateTime @default(now())
+
+  @@unique([followerId, followingId])
+  @@index([followingId])
+}
